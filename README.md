@@ -78,45 +78,22 @@ Em contraste com um artigo puramente teórico de simulação, o objetivo central
 5. **Modelagem Baseada em Agentes (ABM):**
    - **Agentes de Regras Primeiro:** Varreduras de transição de fase exigem milhares de iterações de Monte Carlo. O modelo usa agentes baseados em regras com latências e correlações estocásticas parametrizadas ($\rho$). Agentes LLM reais são avaliados como benchmark de calibração pontual.
 
----
+### 3.3. Refinamentos Metodológicos Validados na Execução Empírica
 
-## 4. Arquitetura do Repositório
-
-```plaintext
-bot_flashcrash/
-├── data/
-│   ├── raw/                  # Scripts e ponteiros para buckets S3 (Hyperliquid) e Mempool Dumpster
-│   ├── processed/            # Fills normalizados, snapshots de liquidez e ordens anonimizadas
-│   ├── ground_truth/         # Endereços rotulados (Niedermayer, MEV, testnet agents)
-│   ├── curated/              # Datasets finais do Datapaper em formato Apache Parquet / DuckDB
-│   └── catalogs/             # Tabela de eventos (10/10/2025, mini flash crashes e controles)
-├── src/
-│   ├── ingestion/            # Download e parse de blocos L1 e dumps de mempool
-│   ├── detection/            # Algoritmos de quantis móveis para detecção de flash crashes
-│   ├── features/             # Extração do vetor de fingerprint comportamental por conta
-│   ├── classification/       # PU Learning, Rogan-Gladen e Quantification Learning
-│   ├── metrics/              # Cálculo de Sincronia de Fluxo, CSAD, LSV e Transfer Entropy
-│   └── abm/                  # Simulador de mercado contínuo (Order Book + Margem + Choques)
-├── notebooks/
-│   ├── 01_ingestao_e_catalogo_eventos.ipynb
-│   ├── 02_fingerprinting_e_classificacao_pu.ipynb
-│   └── 03_metricas_de_herding_e_sincronia.ipynb
-├── paper/
-│   ├── figures/              # Figuras geradas pelo pipeline
-│   ├── tables/               # Estatísticas descritivas prontas para submissão
-│   └── manuscript/           # Estrutura do Data Descriptor em LaTeX / Markdown
-├── tests/                    # Testes unitários do pipeline e consistência de dados
-├── pyproject.toml            # Dependências gerenciadas (Polars, DuckDB, LightGBM, etc.)
-└── README.md
-```
+1. **Volatilidade Pré-Evento de 24h no Pareamento de Controles:**
+   - A análise empírica de `10/10/2025` revelou que, na 1 hora imediatamente anterior ao colapso principal (`19:16–20:16 UTC`), a volatilidade já estava de 2x a 5x acima das sextas-feiras normais devido ao anúncio macroeconômico prévio. O `ControlWindowSampler` foi ajustado para usar a volatilidade realizada das **24 horas anteriores (`1440` min)**, permitindo o pareamento exato de 4 controles no mesmo dia da semana e horário.
+2. **Separação entre *CEX Hot Wallets* e *Trading Bots* no PU Learning:**
+   - Embora o dataset de Niedermayer rotule carteiras quentes de corretoras (`cex`) como `is_bot = 1`, o cruzamento real com o Mempool de `10/10/2025` provou que *hot wallets* enviam saques para milhares de clientes (`unique_to_ratio` $\in [0{,}14, 0{,}89]$), enquanto bots de MEV/trading interagem com 1–2 contratos (`unique_to_ratio` $\approx 0{,}004$). O modelo foi refinado para definir `y_pu_trading = 1` exclusivamente para bots de execução e incluir `unique_to_ratio` (obtendo média `0,982` para MEV/Protocolo vs. `0,026` para CEX).
+3. **Falência Empírica do CSAD em Crashes Cripto:**
+   - A regressão CSAD real sobre 3 meses (`BTC`, `ETH`, `SOL`, 131.035 janelas de 5m) resultou em $\gamma_2 = +3{,}456$ ($t = 153{,}62$, $p = 0{,}0$), confirmando que altcoins dispersam *mais* do que o BTC em quedas extremas e justificando a adoção da **Sincronia de Fluxo** como métrica principal.
 
 ---
 
-## 5. Dicionário dos Dados (Data Descriptor Schemas)
+## 4. Dicionário dos Dados (Data Descriptor Schemas)
 
 Os dados finais do datapaper são persistidos no formato de alta performance **Apache Parquet**, otimizados para consultas analíticas via **DuckDB** ou **Polars**.
 
-### 5.1. Catálogo de Eventos (`data/curated/event_catalog.parquet`)
+### 4.1. Catálogo de Eventos (`data/curated/event_catalog.parquet`)
 - `event_id`: Identificador estável (`HL_CRASH_20251010_BTC`, `CTRL_01_BTC`, etc.).
 - `asset`: Par negociado (`BTC-USD`, `ETH-USD`, etc.).
 - `venue`: `Hyperliquid` ou `Ethereum`.
@@ -127,7 +104,7 @@ Os dados finais do datapaper são persistidos no formato de alta performance **A
 - `total_volume_usd`: Volume total movimentado na janela.
 - `liquidation_volume_usd`: Volume de ordens de liquidação forçada executadas pelo motor de margem.
 
-### 5.2. Fills com Identidade Anonimizada (`data/curated/fills_anonymized.parquet`)
+### 4.2. Fills com Identidade Anonimizada (`data/curated/fills_anonymized.parquet`)
 - `timestamp`: Timestamp do bloco / correspondência do livro (ns).
 - `event_id`: Vinculação com o catálogo de eventos.
 - `account_hash`: Hash unidirecional `HMAC-SHA256(address, salt)`.
@@ -137,7 +114,7 @@ Os dados finais do datapaper são persistidos no formato de alta performance **A
 - `is_liquidation`: Booleano indicando se o preenchimento adveio de liquidação de margem.
 - `p_bot`: Probabilidade calibrada de a conta pertencer a um algoritmo / agente de IA.
 
-### 5.3. Séries de Sincronia de Fluxo (`data/curated/flow_synchrony.parquet`)
+### 4.3. Séries de Sincronia de Fluxo (`data/curated/flow_synchrony.parquet`)
 - `window_timestamp`: Início da janela analítica $\Delta t$ (ex.: 1s, 5s, 1m).
 - `net_order_imbalance`: Desbalanço líquido do fluxo de ordens ($\frac{\sum V_{buy} - \sum V_{sell}}{\sum V_{buy} + \sum V_{sell}}$).
 - `synchrony_index`: Grau de sincronia excessiva entre contas ativas em relação ao nulo condicional.
@@ -147,45 +124,19 @@ Os dados finais do datapaper são persistidos no formato de alta performance **A
 
 ---
 
-## 6. Pipeline de Execução e Reprodução
+## 5. Pipeline de Execução e Reprodução
 
-### 6.1. Configuração do Ambiente
+### 5.1. Modo Principal: Notebooks Autônomos (Recomendado)
 
-```bash
-# Clonar o repositório
-git clone https://github.com/alisson/bot_flashcrash.git
-cd bot_flashcrash
+Os três notebooks em `notebooks/` são **100% autônomos** (não dependem de importações de `src/`). Mesmo em um clone limpo, executá-los em sequência cria as pastas de dados, baixa automaticamente os arquivos públicos necessários e reproduz todos os resultados, tabelas e gráficos:
 
-# Configurar ambiente virtual com uv ou poetry
-uv venv
-source .venv/bin/activate
-uv pip install -e .
-```
-
-### 6.2. Execução Passo a Passo
-
-```bash
-# 1. Download e indexação de blocos e mempool das janelas de evento
-python -m src.ingestion.download_hyperliquid --event-date 2025-10-10 --window-hours 48
-python -m src.ingestion.download_mempool --start-ts 1760083200 --end-ts 1760256000
-
-# 2. Construção do catálogo de eventos e pareamento de janelas de controle
-python -m src.detection.build_catalog --quantile 0.999
-
-# 3. Extração de características e treino do classificador (PU Learning)
-python -m src.features.extract_account_features
-python -m src.classification.train_pu_model --method rogan_gladen_corrected
-
-# 4. Cálculo das séries temporais de sincronia de fluxo
-python -m src.metrics.compute_flow_synchrony --delta-t 1s,5s,60s
-
-# 5. Execução do ABM de referência para teste de salvaguardas
-python -m src.abm.run_factorial_grid --seeds 100 --sweep-rho
-```
+1. `notebooks/01_ingestao_e_catalogo_eventos.ipynb` — Baixa velas de 1m (`BTC`, `ETH`, `SOL` Set–Nov 2025) e *fills* das Top 200 carteiras da Hyperliquid; detecta `10/10/2025`, pareia 4 controles (24h) e gera `event_catalog.parquet`/`.csv`.
+2. `notebooks/02_fingerprinting_e_classificacao_pu.ipynb` — Baixa Niedermayer (2024) e Mempool Dumpster (`10/10/2025`), extrai features (incluindo FFT e `unique_to_ratio`), treina PU Bagging com Elkan-Noto, separa *hot wallets* de *trading bots* e estima prevalência EM com *bootstrap* IC 95%.
+3. `notebooks/03_metricas_de_herding_e_sincronia.ipynb` — Calcula e plota Sincronia de Fluxo/LSV, Teste de Permutação Temporal, regressão CSAD real (3 meses) e *Transfer Entropy*.
 
 ---
 
-## 7. Anonimização, Ética e Divulgação Responsável
+## 6. Anonimização, Ética e Divulgação Responsável
 
 1. **Privacidade e Proteção de Dados:** Nenhum endereço público de carteira em texto plano é disponibilizado nos datasets finais. Todos os endereços passam por função de hash criptográfico unidirecional com salt aleatório (`HMAC-SHA256`).
 2. **Divulgação Responsável de Vulnerabilidades:** As vulnerabilidades e limiares de liquidez identificados são discutidos a nível macro e agregador de protocolo, sem fornecimento de receitas operacionais para manipulação adversarial de preços em livros reais.
@@ -193,11 +144,11 @@ python -m src.abm.run_factorial_grid --seeds 100 --sweep-rho
 
 ---
 
-## 8. Cronograma de Entregáveis
+## 7. Cronograma e Status Atual das Fases
 
 - [x] **Fase 0:** Definição do escopo, formalização de métricas e escolha dos venues.
-- [ ] **Fase 1:** Conclusão do Catálogo de Eventos (10/10/2025 + mini-crashes de segundos + controles pareados).
-- [ ] **Fase 2:** Curadoria do Ground Truth e validação da matriz de confusão do classificador PU.
-- [ ] **Fase 3:** Estimativas de prevalência de bots corrigidas por quantificação em dias normais vs crashes.
-- [ ] **Fase 4:** Consolidação dos datasets curados em Parquet e testes de integridade.
-- [ ] **Fase 5:** Benchmark de calibração do simulador ABM e redação do manuscrito do Datapaper.
+- [x] **Fase 1:** Catálogo de Eventos concluído (`HL_CRASH_20251010_BTC_001` + 4 controles pareados com volatilidade de 24h; 393.120 velas reais de BTC, ETH e SOL).
+- [x] **Fase 2:** Curadoria do Ground Truth (Niedermayer 270 carteiras), ingestão de 1,1M txs do Mempool Ethereum (`10/10/2025`), coleta de 336.812 fills da Hyperliquid (Top 180) e validação do PU Learning separando *hot wallets* de *trading bots*.
+- [ ] **Fase 3:** Estimativas de prevalência na Hyperliquid em `10/10/2025` vs. controles pareados *(infraestrutura e algoritmos prontos; pendente apenas o download dos blocos completos `node_fills_by_block` via S3 `--request-payer requester` para o universo completo de contas da Hyperliquid no dia do crash)*.
+- [ ] **Fase 4:** Consolidação final dos datasets curados em Parquet e construção do simulador ABM calibrado.
+- [ ] **Fase 5:** Varreduras fatoriais ($\text{fração} \times \rho$), comparação de salvaguardas e redação do manuscrito do Datapaper.
